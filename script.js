@@ -15,7 +15,8 @@ const overlay = document.getElementById("overlay");
 let conversation = [];
 let busy = false;
 
-const TYPING_SPEED = 18;
+const TYPING_SPEED = 25;
+const CHARACTERS_PER_STEP = 1;
 
 function scrollToBottom() {
   chatArea.scrollTop = chatArea.scrollHeight;
@@ -65,32 +66,36 @@ async function typeMessage(content) {
   const text = document.createElement("div");
   text.className = "message-content";
 
+  const output = document.createElement("span");
   const cursor = document.createElement("span");
+
   cursor.className = "typing-cursor";
   cursor.textContent = "▋";
 
+  text.append(output, cursor);
   row.append(avatar, text);
-  text.appendChild(cursor);
   messagesContainer.appendChild(row);
 
   let displayed = "";
-  let index = 0;
 
-  while (index < content.length) {
-    const chunk = content.slice(index, index + 2);
-    displayed += chunk;
-    index += 2;
+  for (let i = 0; i < content.length; i += CHARACTERS_PER_STEP) {
+    displayed += content.slice(i, i + CHARACTERS_PER_STEP);
 
-    text.textContent = displayed;
-    text.appendChild(cursor);
+    output.textContent = displayed;
 
     scrollToBottom();
 
-    const delay = /[.!?]/.test(chunk)
-      ? TYPING_SPEED * 9
-      : /[,;:]/.test(chunk)
-        ? TYPING_SPEED * 5
-        : TYPING_SPEED;
+    const character = content[i];
+
+    let delay = TYPING_SPEED;
+
+    if (/[.!?]/.test(character)) {
+      delay = 250;
+    } else if (/[,;:]/.test(character)) {
+      delay = 140;
+    } else if (character === "\n") {
+      delay = 180;
+    }
 
     await sleep(delay);
   }
@@ -165,7 +170,6 @@ async function sendMessage(message) {
     await typeMessage(data.reply);
 
   } catch (error) {
-    conversation.pop();
     typing.remove();
 
     addMessage(
