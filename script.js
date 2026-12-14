@@ -15,6 +15,8 @@ const overlay = document.getElementById("overlay");
 let conversation = [];
 let busy = false;
 
+const TYPING_SPEED = 18;
+
 function scrollToBottom() {
   chatArea.scrollTop = chatArea.scrollHeight;
 }
@@ -46,6 +48,57 @@ function setBusy(value) {
   busy = value;
   sendButton.disabled = value;
   sendButton.textContent = value ? "…" : "↑";
+}
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function typeMessage(content) {
+  const row = document.createElement("div");
+  row.className = "message assistant";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar";
+  avatar.textContent = "N";
+
+  const text = document.createElement("div");
+  text.className = "message-content";
+
+  const cursor = document.createElement("span");
+  cursor.className = "typing-cursor";
+  cursor.textContent = "▋";
+
+  row.append(avatar, text);
+  text.appendChild(cursor);
+  messagesContainer.appendChild(row);
+
+  let displayed = "";
+  let index = 0;
+
+  while (index < content.length) {
+    const chunk = content.slice(index, index + 2);
+    displayed += chunk;
+    index += 2;
+
+    text.textContent = displayed;
+    text.appendChild(cursor);
+
+    scrollToBottom();
+
+    const delay = /[.!?]/.test(chunk)
+      ? TYPING_SPEED * 9
+      : /[,;:]/.test(chunk)
+        ? TYPING_SPEED * 5
+        : TYPING_SPEED;
+
+    await sleep(delay);
+  }
+
+  cursor.remove();
+  scrollToBottom();
+
+  return row;
 }
 
 async function sendMessage(message) {
@@ -91,7 +144,9 @@ async function sendMessage(message) {
     const data = await response.json();
 
     if (!response.ok) {
-      throw new Error(data.error || `Server error: ${response.status}`);
+      throw new Error(
+        data.details || data.error || `Server error: ${response.status}`
+      );
     }
 
     if (typeof data.reply !== "string" || !data.reply.trim()) {
@@ -106,7 +161,8 @@ async function sendMessage(message) {
     conversation = conversation.slice(-20);
 
     typing.remove();
-    addMessage("assistant", data.reply);
+
+    await typeMessage(data.reply);
 
   } catch (error) {
     conversation.pop();
