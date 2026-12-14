@@ -1,4 +1,3 @@
-
 // ================================================
 // NEXA AI - MAIN FRONTEND SCRIPT
 // ================================================
@@ -285,7 +284,6 @@ function renderHistory() {
         chatHistory.appendChild(item);
     });
 }
-
 function openChat(id) {
     if (busy) return;
 
@@ -459,24 +457,273 @@ function addSources(container, sources) {
     container.appendChild(wrapper);
 }
 
+// --------------------------------
+// MARKDOWN + COPYABLE CONTENT
+// --------------------------------
+
+// Safely render inline Markdown without inserting raw HTML.
+function renderInlineMarkdown(text, parent) {
+    const pattern = /(\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)|`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|\*([^*\n]+)\*|_([^_\n]+)_)/g;
+    let lastIndex = 0;
+    let match;
+
+    while ((match = pattern.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+            parent.appendChild(
+                document.createTextNode(text.slice(lastIndex, match.index))
+            );
+        }
+
+        let element;
+
+        if (match[2] && match[3]) {
+            try {
+                const url = new URL(match[3]);
+                if (["http:", "https:"].includes(url.protocol)) {
+                    element = document.createElement("a");
+                    element.href = url.href;
+                    element.target = "_blank";
+                    element.rel = "noopener noreferrer";
+                    element.textContent = match[2];
+                    element.className = "nexa-inline-link";
+                }
+            } catch {}
+        } else if (match[4]) {
+            element = document.createElement("code");
+            element.className = "nexa-inline-code";
+            element.textContent = match[4];
+        } else if (match[5] || match[6]) {
+            element = document.createElement("strong");
+            element.textContent = match[5] || match[6];
+        } else if (match[7] || match[8]) {
+            element = document.createElement("em");
+            element.textContent = match[7] || match[8];
+        }
+
+        parent.appendChild(element || document.createTextNode(match[0]));
+        lastIndex = pattern.lastIndex;
+    }
+
+    if (lastIndex < text.length) {
+        parent.appendChild(
+            document.createTextNode(text.slice(lastIndex))
+        );
+    }
+}
+
+function makeCopyButton(copyText) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "nexa-copy-button";
+    button.textContent = "Copy";
+    button.setAttribute("aria-label", "Copy content");
+
+    button.addEventListener("click", async () => {
+        const original = button.textContent;
+
+        try {
+            if (navigator.clipboard && window.isSecureContext) {
+                await navigator.clipboard.writeText(copyText);
+            } else {
+                const temporary = document.createElement("textarea");
+                temporary.value = copyText;
+                temporary.style.position = "fixed";
+                temporary.style.opacity = "0";
+                document.body.appendChild(temporary);
+                temporary.select();
+                const copied = document.execCommand("copy");
+                temporary.remove();
+                if (!copied) throw new Error("Copy failed");
+            }
+
+            button.textContent = "Copied!";
+            button.classList.add("copied");
+        } catch (error) {
+            button.textContent = "Couldn't copy";
+        }
+
+        setTimeout(() => {
+            button.textContent = original;
+            button.classList.remove("copied");
+        }, 1600);
+    });
+
+    return button;
+}
+
+function appendCopyPanel(parent, label, content, language = "") {
+    const panel = document.createElement("section");
+    panel.className = "nexa-copy-panel";
+
+    const header = document.createElement("div");
+        header.className = "nexa-copy-header";
+
+    const title = document.createElement("span");
+    title.className = "nexa-copy-label";
+    title.textContent = label || language || "Copyable text";
+
+    header.append(title, makeCopyButton(content));
+    panel.appendChild(header);
+
+    const pre = document.createElement("pre");
+    pre.className = "nexa-copy-content";
+
+    const code = document.createElement("code");
+    if (language) code.className = `language-${language}`;
+    code.textContent = content;
+
+    pre.appendChild(code);
+    panel.appendChild(pre);
+    parent.appendChild(panel);
+}
+
+function renderMarkdown(content, parent) {
+    const lines = String(content || "").replace(/\r\n?/g, "\n").split("\n");
+    let paragraph = [];
+    let list = null;
+    let listType = "";
+    let quoteLines = [];
+
+    function flushParagraph() {
+        if (!paragraph.length) return;
+        const p = document.createElement("p");
+        renderInlineMarkdown(paragraph.join(" "), p);
+        parent.appendChild(p);
+        paragraph = [];
+    }
+
+    function flushList() {
+        if (!list) return;
+        parent.appendChild(list);
+        list = null;
+        listType = "";
+    }
+
+    function flushQuote() {
+        if (!quoteLines.length) return;
+        const quote = document.createElement("blockquote");
+        renderMarkdown(quoteLines.join("\n"), quote);
+        parent.appendChild(quote);
+        quoteLines = [];
+    }
+
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i];
+
+        // Special copy panel for standalone writing such as speeches,
+        // essays, emails, prompts, and other ready-to-use text.
+        const copyStart = line.match(/^:::copy(?:\s+(.+))?\s*$/i);
+        if (copyStart) {
+            flushParagraph();
+            flushList();
+            flushQuote();
+
+            const copiedLines = [];
+            i++;
+            while (i < lines.length && !/^:::\s*$/.test(lines[i])) {
+                copiedLines.push(lines[i]);
+                i++;
+            }
+
+            appendCopyPanel(
+                parent,
+                (copyStart[1] || "Copyable text").trim(),
+                copiedLines.join("\n").trim()
+            );
+            continue;
+        }
+
+        // Fenced code blocks get their own copy button.
+        const codeStart = line.match(/^```([\w+-]*)\s*$/);
+        if (codeStart) {
+            flushParagraph();
+            flushList();
+            flushQuote();
+
+            const codeLines = [];
+            i++;
+            while (i < lines.length && !/^```\s*$/.test(lines[i])) {
+                codeLines.push(lines[i]);
+                i++;
+            }
+
+            const language = (codeStart[1] || "").toLowerCase();
+            const label = language ? language.toUpperCase() : "CODE";
+            appendCopyPanel(parent, label, codeLines.join("\n"), language);
+            continue;
+        }
+
+        if (!line.trim()) {
+            flushParagraph();
+            flushList();
+            flushQuote();
+            continue;
+        }
+
+        const heading = line.match(/^(#{1,6})\s+(.+)$/);
+        if (heading) {
+            flushParagraph();
+            flushList();
+            flushQuote();
+
+            const level = Math.min(heading[1].length, 4);
+            const h = document.createElement(`h${level}`);
+            renderInlineMarkdown(heading[2], h);
+            parent.appendChild(h);
+            continue;
+        }
+
+        if (/^\s*>\s?/.test(line)) {
+            flushParagraph();
+            flushList();
+            quoteLines.push(line.replace(/^\s*>\s?/, ""));
+            continue;
+        } else {
+            flushQuote();
+        }
+
+        const unordered = line.match(/^\s*[-*+]\s+(.+)$/);
+        const ordered = line.match(/^\s*\d+[.)]\s+(.+)$/);
+
+        if (unordered || ordered) {
+            flushParagraph();
+            const type = ordered ? "ol" : "ul";
+
+            if (!list || listType !== type) {
+                flushList();
+                list = document.createElement(type);
+                listType = type;
+            }
+
+            const item = document.createElement("li");
+            renderInlineMarkdown((unordered || ordered)[1], item);
+            list.appendChild(item);
+            continue;
+        }
+
+        flushList();
+        paragraph.push(line.trim());
+    }
+
+    flushParagraph();
+    flushList();
+    flushQuote();
+}
+
 function addMessage(role, content, sources = []) {
     const row = createMessageRow(role);
-
     const text = document.createElement("div");
 
     text.className = "message-content";
-    text.textContent = content;
-
+    renderMarkdown(content, text);
     row.appendChild(text);
 
     if (role === "assistant") {
-        addSources(row, sources);
+        addSources(text, sources);
     }
 
     messagesContainer.appendChild(row);
-
     scrollToBottom();
-
     return row;
 }
 
@@ -590,11 +837,9 @@ function sleep(ms) {
 
 async function typeMessage(content, sources = []) {
     const row = createMessageRow("assistant");
-
     const text = document.createElement("div");
 
     text.className = "message-content";
-
     const output = document.createElement("span");
     const cursor = document.createElement("span");
 
@@ -603,45 +848,31 @@ async function typeMessage(content, sources = []) {
 
     text.append(output, cursor);
     row.appendChild(text);
-
     messagesContainer.appendChild(row);
 
-    for (
-        let i = 0;
-        i < content.length;
-        i += CHARACTERS_PER_STEP
-    ) {
-        const chunk = content.slice(
-            i,
-            i + CHARACTERS_PER_STEP
-        );
-
-        output.textContent += chunk;
-
+    for (let i = 0; i < content.length; i += CHARACTERS_PER_STEP) {
+        output.textContent += content.slice(i, i + CHARACTERS_PER_STEP);
         scrollToBottom();
 
+        const chunk = content.slice(i, i + CHARACTERS_PER_STEP);
         let delay = TYPING_SPEED;
 
-        if (/[.!?]/.test(chunk)) {
-            delay = 35;
-        } else if (/[,;:]/.test(chunk)) {
-            delay = 20;
-        } else if (chunk.includes("\n")) {
-            delay = 15;
-        }
+        if (/[.!?]/.test(chunk)) delay = 35;
+        else if (/[,;:]/.test(chunk)) delay = 20;
+        else if (chunk.includes("\n")) delay = 15;
 
         await sleep(delay);
     }
 
-    cursor.remove();
-
-    addSources(row, sources);
+    // Once typing finishes, replace the temporary plain text with
+    // the formatted, safe Markdown version.
+    text.innerHTML = "";
+    renderMarkdown(content, text);
+    addSources(text, sources);
 
     scrollToBottom();
-
     return row;
 }
-
 // --------------------------------
 // API CONNECTION
 // --------------------------------
