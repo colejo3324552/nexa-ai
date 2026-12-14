@@ -21,8 +21,8 @@ let chats = [];
 let currentChatId = null;
 let busy = false;
 
-const TYPING_SPEED = 25;
-const CHARACTERS_PER_STEP = 1;
+const TYPING_SPEED = 12;
+const CHARACTERS_PER_STEP = 3;
 const MAX_CHATS = 100;
 
 // --------------------------------
@@ -125,7 +125,7 @@ function updateCurrentChat() {
 }
 
 // --------------------------------
-// CHAT HISTORY DISPLAY
+// CHAT HISTORY
 // --------------------------------
 
 function renderHistory() {
@@ -245,11 +245,9 @@ function deleteChat(id) {
         role: message.role,
         content: message.content
       }));
-
-      renderMessages();
-    } else {
-      renderMessages();
     }
+
+    renderMessages();
   }
 
   saveChats();
@@ -272,7 +270,7 @@ chatHistory.addEventListener("click", event => {
 });
 
 // --------------------------------
-// DISPLAY MESSAGES
+// MESSAGES
 // --------------------------------
 
 function scrollToBottom() {
@@ -330,7 +328,7 @@ function sleep(ms) {
 }
 
 // --------------------------------
-// TYPING ANIMATION
+// FAST TYPING ANIMATION
 // --------------------------------
 
 async function typeMessage(content) {
@@ -357,21 +355,21 @@ async function typeMessage(content) {
   let displayed = "";
 
   for (let i = 0; i < content.length; i += CHARACTERS_PER_STEP) {
-    displayed += content.slice(i, i + CHARACTERS_PER_STEP);
+    const chunk = content.slice(i, i + CHARACTERS_PER_STEP);
+
+    displayed += chunk;
     output.textContent = displayed;
 
     scrollToBottom();
 
-    const character = content[i];
-
     let delay = TYPING_SPEED;
 
-    if (/[.!?]/.test(character)) {
-      delay = 250;
-    } else if (/[,;:]/.test(character)) {
-      delay = 140;
-    } else if (character === "\n") {
-      delay = 180;
+    if (/[.!?]/.test(chunk)) {
+      delay = 100;
+    } else if (/[,;:]/.test(chunk)) {
+      delay = 65;
+    } else if (chunk.includes("\n")) {
+      delay = 75;
     }
 
     await sleep(delay);
@@ -474,7 +472,7 @@ async function sendMessage(message) {
 }
 
 // --------------------------------
-// INPUT CONTROLS
+// INPUT
 // --------------------------------
 
 form.addEventListener("submit", event => {
@@ -507,7 +505,7 @@ document.querySelectorAll(".suggestion").forEach(button => {
 });
 
 // --------------------------------
-// SIDEBAR CONTROLS
+// SIDEBAR
 // --------------------------------
 
 function closeMenu() {
