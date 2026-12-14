@@ -1,269 +1,155 @@
 
 (() => {
-    "use strict";
+  "use strict";
 
-    const STORAGE_KEY = "nexa_weather_location";
-    const WEATHER_WORDS =
-        /\b(weather|forecast|temperature|snow|snowfall|rain|precipitation|wind|ice accumulation|icy conditions)\b/i;
+  const STORAGE_KEY = "nexa_shared_location";
+  const ATTEMPT_KEY = "nexa_location_attempted";
 
-    const WEATHER_FOLLOW_UP =
-        /\b(what about|how about|and|tomorrow|tonight|this weekend|next week|the next day|the rest of the week|there|here|those conditions)\b/i;
+  // Request location once per browser session.
+  // The browser controls whether its native permission popup appears.
+  function requestLocation() {
+    if (!("geolocation" in navigator)) return;
 
-    function getSavedLocation() {
-        try {
-            const saved = sessionStorage.getItem(STORAGE_KEY);
-            if (!saved) return null;
+    if (sessionStorage.getItem(STORAGE_KEY)) return;
+    if (sessionStorage.getItem(ATTEMPT_KEY)) return;
 
-            const location = JSON.parse(saved);
+    sessionStorage.setItem(ATTEMPT_KEY, "true");
 
-            if (
-                typeof location.latitude !== "number" ||
-                typeof location.longitude !== "number" ||
-                !Number.isFinite(location.latitude) ||
-                !Number.isFinite(location.longitude) ||
-                location.latitude < -90 ||
-                location.latitude > 90 ||
-                location.longitude < -180 ||
-                location.longitude > 180
-            ) {
-                sessionStorage.removeItem(STORAGE_KEY);
-                return null;
-            }
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        const latitude =
+          Math.round(position.coords.latitude * 100) / 100;
 
-            return location;
-        } catch {
-            return null;
-        }
-    }
-
-    function saveLocation(latitude, longitude) {
-        const location = {
-            latitude: Number(latitude.toFixed(2)),
-            longitude: Number(longitude.toFixed(2))
-        };
+        const longitude =
+          Math.round(position.coords.longitude * 100) / 100;
 
         sessionStorage.setItem(
-            STORAGE_KEY,
-            JSON.stringify(location)
+          STORAGE_KEY,
+          JSON.stringify({
+            latitude,
+            longitude
+          })
         );
 
-        return location;
+        console.log("NEXA location available.");
+      },
+      (error) => {
+        console.log("NEXA location unavailable:", error.message);
+      },
+      {
+        enableHighAccuracy: false,
+        timeout: 10000,
+        maximumAge: 300000
+      }
+    );
+  }
+
+  // Request location after the page loads.
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", requestLocation);
+  } else {
+    requestLocation();
+  }
+
+  // Only attach coordinates to weather-related requests.
+  const originalFetch = window.fetch.bind(window);
+
+  function isWeatherRequest(messages) {
+    if (!Array.isArray(messages) || messages.length === 0) {
+      return false;
     }
 
-    function createLocationCard() {
-        if (document.getElementById("nexa-location-card")) return;
+    const latest = messages[messages.length - 1];
 
-        const card = document.createElement("section");
-        card.id = "nexa-location-card";
-
-        card.style.cssText = [
-            "margin: 16px auto",
-            "padding: 15px",
-            "width: min(100% - 30px, 720px)",
-            "box-sizing: border-box",
-            "border: 1px solid rgba(128,128,128,.25)",
-            "border-radius: 14px",
-            "background: var(--card-bg, rgba(128,128,128,.07))",
-            "color: inherit",
-            "font: inherit"
-        ].join(";");
-
-        const heading = document.createElement("div");
-        heading.textContent = "📍 Set your weather location";
-        heading.style.cssText =
-            "font-weight: 700; margin-bottom: 6px;";
-
-        const description = document.createElement("div");
-        description.textContent =
-            "Share your approximate location so NEXA can check local weather and forecasts. Your location is only attached to weather-related requests during this browser session.";
-        description.style.cssText =
-            "font-size: 13px; opacity: .75; line-height: 1.5; margin-bottom: 12px;";
-
-        const buttons = document.createElement("div");
-        buttons.style.cssText =
-            "display: flex; flex-wrap: wrap; gap: 8px;";
-
-        const shareButton = document.createElement("button");
-        shareButton.type = "button";
-        shareButton.textContent = "Share my location";
-        shareButton.style.cssText =
-            "padding: 9px 13px; border: 0; border-radius: 9px; cursor: pointer; font: inherit; font-weight: 600;";
-
-        const removeButton = document.createElement("button");
-        removeButton.type = "button";
-        removeButton.textContent = "Remove location";
-        removeButton.style.cssText =
-            "padding: 9px 13px; border: 1px solid rgba(128,128,128,.35); border-radius: 9px; background: transparent; color: inherit; cursor: pointer; font: inherit;";
-
-        const status = document.createElement("div");
-        status.id = "nexa-location-status";
-        status.setAttribute("aria-live", "polite");
-        status.style.cssText =
-            "font-size: 12px; opacity: .8; margin-top: 10px;";
-
-        function updateStatus() {
-            const saved = getSavedLocation();
-
-            if (saved) {
-                status.textContent =
-                    "Location is set for this browser session. NEXA will use it by default for weather questions.";
-                removeButton.disabled = false;
-                removeButton.style.opacity = "1";
-            } else {
-                status.textContent =
-                    "No location shared. You can still ask about weather by naming a city.";
-                removeButton.disabled = true;
-                removeButton.style.opacity = ".5";
-            }
-        }
-
-        shareButton.addEventListener("click", () => {
-            if (!navigator.geolocation) {
-                status.textContent =
-                    "This browser does not support location sharing.";
-                return;
-            }
-
-            shareButton.disabled = true;
-            shareButton.textContent = "Requesting location...";
-            status.textContent =
-                "Your browser should ask whether you want to share your location.";
-
-            navigator.geolocation.getCurrentPosition(
-                position => {
-                    saveLocation(
-                        position.coords.latitude,
-                        position.coords.longitude
-                    );
-
-                    shareButton.disabled = false;
-                    shareButton.textContent = "Update my location";
-                    updateStatus();
-                },
-                error => {
-                    shareButton.disabled = false;
-                    shareButton.textContent = "Share my location";
-
-                    if (error.code === error.PERMISSION_DENIED) {
-                        status.textContent =
-                            "Location permission was denied. You can enable it in your browser settings or type a city when asking about weather.";
-                    } else if (error.code === error.TIMEOUT) {
-                        status.textContent =
-                            "The location request timed out. Please try again.";
-                    } else {
-                        status.textContent =
-                            "NEXA couldn't get your location. You can still type a city when asking about weather.";
-                    }
-                },
-                {
-                    enableHighAccuracy: false,
-                    timeout: 15000,
-                    maximumAge: 300000
-                }
-            );
-        });
-
-        removeButton.addEventListener("click", () => {
-            sessionStorage.removeItem(STORAGE_KEY);
-            shareButton.textContent = "Share my location";
-            updateStatus();
-        });
-
-        buttons.append(shareButton, removeButton);
-        card.append(heading, description, buttons, status);
-
-        const chatArea = document.getElementById("chatArea");
-        const messages = document.getElementById("messages");
-
-        if (chatArea) {
-            chatArea.insertBefore(card, chatArea.firstChild);
-        } else if (messages?.parentElement) {
-            messages.parentElement.insertBefore(
-                card,
-                messages.parentElement.firstChild
-            );
-        } else {
-            document.body.insertBefore(card, document.body.firstChild);
-        }
-
-        updateStatus();
+    if (!latest || latest.role !== "user") {
+      return false;
     }
 
-    function shouldAttachLocation(body) {
-        if (!Array.isArray(body.messages)) return false;
+    const latestText = String(latest.content || "").toLowerCase();
 
-        const messages = body.messages.slice(-8);
-        const lastMessage = messages[messages.length - 1];
+    const weatherWords =
+      /\b(weather|forecast|temperature|snowfall|snow|rain|storms?|wind|humidity|precipitation|tornado|sunrise|sunset)\b/i;
 
-        if (
-            !lastMessage ||
-            lastMessage.role !== "user" ||
-            typeof lastMessage.content !== "string"
-        ) {
-            return false;
-        }
-
-        const currentText = lastMessage.content;
-
-        if (WEATHER_WORDS.test(currentText)) return true;
-
-        const isFollowUp = WEATHER_FOLLOW_UP.test(currentText);
-
-        if (!isFollowUp) return false;
-
-        return messages
-            .slice(0, -1)
-            .some(message =>
-                message &&
-                message.role === "user" &&
-                typeof message.content === "string" &&
-                WEATHER_WORDS.test(message.content)
-            );
+    if (weatherWords.test(latestText)) {
+      return true;
     }
 
-    // Attach the saved coordinates only to weather-related requests.
-    const originalFetch = window.fetch.bind(window);
+    // Allow short follow-ups to inherit the previous weather context.
+    const followUps =
+      /\b(what about|how about|tomorrow|tonight|today|this week|next week|the weekend|later|there|then|and tomorrow)\b/i;
 
-    window.fetch = async (resource, options = {}) => {
-        const url =
-            typeof resource === "string"
-                ? resource
-                : resource?.url || "";
+    if (!followUps.test(latestText)) {
+      return false;
+    }
 
-        if (
-            !url.includes("workers.dev") ||
-            !options.body ||
-            typeof options.body !== "string"
-        ) {
-            return originalFetch(resource, options);
-        }
+    const previousMessages = messages
+      .slice(-8, -1)
+      .filter(message => message && message.role === "user");
 
-        try {
-            const body = JSON.parse(options.body);
-            const location = getSavedLocation();
+    return previousMessages.some(message =>
+      weatherWords.test(String(message.content || ""))
+    );
+  }
 
-            if (location && shouldAttachLocation(body)) {
-                body.location = location;
+  window.fetch = async function(resource, options = {}) {
+    const requestUrl =
+      typeof resource === "string"
+        ? resource
+        : resource instanceof URL
+          ? resource.href
+          : resource && resource.url
+            ? resource.url
+            : "";
 
-                options = {
-                    ...options,
-                    body: JSON.stringify(body)
-                };
-            }
-        } catch (error) {
-            console.warn("NEXA location attachment skipped:", error);
-        }
+    // Only intercept requests to the NEXA Cloudflare Worker.
+    if (!requestUrl.includes("nexa-ai.coleyfenny.workers.dev")) {
+      return originalFetch(resource, options);
+    }
 
-        return originalFetch(resource, options);
+    if (!options || options.method?.toUpperCase() !== "POST") {
+      return originalFetch(resource, options);
+    }
+
+    let body;
+
+    try {
+      body = JSON.parse(options.body);
+    } catch {
+      return originalFetch(resource, options);
+    }
+
+    if (!isWeatherRequest(body.messages)) {
+      return originalFetch(resource, options);
+    }
+
+    let savedLocation = null;
+
+    try {
+      savedLocation = JSON.parse(
+        sessionStorage.getItem(STORAGE_KEY)
+      );
+    } catch {
+      savedLocation = null;
+    }
+
+    if (
+      !savedLocation ||
+      typeof savedLocation.latitude !== "number" ||
+      typeof savedLocation.longitude !== "number"
+    ) {
+      return originalFetch(resource, options);
+    }
+
+    const updatedBody = {
+      ...body,
+      location: savedLocation
     };
 
-    if (document.readyState === "loading") {
-        document.addEventListener(
-            "DOMContentLoaded",
-            createLocationCard,
-            { once: true }
-        );
-    } else {
-        createLocationCard();
-    }
+    const updatedOptions = {
+      ...options,
+      body: JSON.stringify(updatedBody)
+    };
+
+    return originalFetch(resource, updatedOptions);
+  };
 })();
