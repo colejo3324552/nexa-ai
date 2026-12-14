@@ -1,4 +1,12 @@
 
+// ================================================
+// NEXA AI - MAIN FRONTEND SCRIPT
+// ================================================
+
+// --------------------------------
+// ELEMENTS
+// --------------------------------
+
 const chatArea = document.getElementById("chatArea");
 const messagesContainer = document.getElementById("messages");
 const welcome = document.getElementById("welcome");
@@ -13,115 +21,197 @@ const closeSidebar = document.getElementById("closeSidebar");
 const overlay = document.getElementById("overlay");
 const chatHistory = document.getElementById("chatHistory");
 
+// --------------------------------
+// SETTINGS
+// --------------------------------
+
 const STORAGE_KEY = "nexa_chat_history";
 const CURRENT_CHAT_KEY = "nexa_current_chat";
+
+const MAX_CHATS = 100;
+const MAX_TITLE_LENGTH = 42;
+
+// Faster typing animation
+const TYPING_SPEED = 5;
+const CHARACTERS_PER_STEP = 8;
+
+// --------------------------------
+// STATE
+// --------------------------------
 
 let conversation = [];
 let chats = [];
 let currentChatId = null;
 let busy = false;
 
-const TYPING_SPEED = 12;
-const CHARACTERS_PER_STEP = 3;
-const MAX_CHATS = 100;
-
 // --------------------------------
 // STORAGE
 // --------------------------------
 
-function loadChats() {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    const parsed = saved ? JSON.parse(saved) : [];
+function createId() {
+    if (window.crypto && crypto.randomUUID) {
+        return crypto.randomUUID();
+    }
 
-    chats = Array.isArray(parsed)
-      ? parsed.filter(chat =>
-          chat &&
-          typeof chat.id === "string" &&
-          typeof chat.title === "string" &&
-          Array.isArray(chat.messages)
-        )
-      : [];
-  } catch (error) {
-    console.error("Could not load chat history:", error);
-    chats = [];
-  }
+    return (
+        Date.now().toString(36) +
+        Math.random().toString(36).slice(2)
+    );
+}
+
+function cleanStoredMessage(message) {
+    if (
+        !message ||
+        !["user", "assistant"].includes(message.role) ||
+        typeof message.content !== "string"
+    ) {
+        return null;
+    }
+
+    const clean = {
+        role: message.role,
+        content: message.content
+    };
+
+    if (
+        message.role === "assistant" &&
+        Array.isArray(message.sources)
+    ) {
+        clean.sources = message.sources
+            .filter(source =>
+                source &&
+                typeof source.title === "string" &&
+                typeof source.url === "string"
+            )
+            .map(source => ({
+                title: source.title.slice(0, 200),
+                url: source.url
+            }))
+            .filter(source => {
+                try {
+                    const url = new URL(source.url);
+                    return ["http:", "https:"].includes(url.protocol);
+                } catch {
+                    return false;
+                }
+            });
+    }
+
+    return clean;
+}
+
+function loadChats() {
+    try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        const parsed = saved ? JSON.parse(saved) : [];
+
+        if (!Array.isArray(parsed)) {
+            chats = [];
+            return;
+        }
+
+        chats = parsed
+            .filter(chat =>
+                chat &&
+                typeof chat.id === "string" &&
+                typeof chat.title === "string" &&
+                Array.isArray(chat.messages)
+            )
+            .map(chat => ({
+                id: chat.id,
+                title: chat.title.trim() || "New chat",
+                messages: chat.messages
+                    .map(cleanStoredMessage)
+                    .filter(Boolean),
+                updatedAt: Number(chat.updatedAt) || Date.now()
+            }))
+            .slice(0, MAX_CHATS);
+
+    } catch (error) {
+        console.error("Could not load chat history:", error);
+        chats = [];
+    }
 }
 
 function saveChats() {
-  try {
-    chats.sort((a, b) => b.updatedAt - a.updatedAt);
-    chats = chats.slice(0, MAX_CHATS);
+    try {
+        chats.sort(
+            (a, b) => b.updatedAt - a.updatedAt
+        );
 
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(chats));
+        chats = chats.slice(0, MAX_CHATS);
 
-    if (currentChatId) {
-      localStorage.setItem(CURRENT_CHAT_KEY, currentChatId);
-    } else {
-      localStorage.removeItem(CURRENT_CHAT_KEY);
+        localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify(chats)
+        );
+
+        if (currentChatId) {
+            localStorage.setItem(
+                CURRENT_CHAT_KEY,
+                currentChatId
+            );
+        } else {
+            localStorage.removeItem(CURRENT_CHAT_KEY);
+        }
+
+        renderHistory();
+
+    } catch (error) {
+        console.error("Could not save chat history:", error);
     }
-
-    renderHistory();
-  } catch (error) {
-    console.error("Could not save chat history:", error);
-  }
 }
 
 function createChat() {
-  const chat = {
-    id: createId(),
-    title: "New chat",
-    messages: [],
-    updatedAt: Date.now()
-  };
+    const chat = {
+        id: createId(),
+        title: "New chat",
+        messages: [],
+        updatedAt: Date.now()
+    };
 
-  chats.unshift(chat);
-  currentChatId = chat.id;
-  conversation = [];
+    chats.unshift(chat);
 
-  saveChats();
-  return chat;
-}
+    currentChatId = chat.id;
+    conversation = [];
 
-function createId() {
-  if (crypto.randomUUID) {
-    return crypto.randomUUID();
-  }
+    saveChats();
 
-  return Date.now().toString(36) + Math.random().toString(36).slice(2);
+    return chat;
 }
 
 function getCurrentChat() {
-  return chats.find(chat => chat.id === currentChatId);
+    return chats.find(chat => chat.id === currentChatId);
 }
 
 function updateCurrentChat() {
-  const chat = getCurrentChat();
+    const chat = getCurrentChat();
 
-  if (!chat) return;
+    if (!chat) return;
 
-  chat.messages = conversation.map(message => ({
-    role: message.role,
-    content: message.content
-  }));
+    chat.messages = conversation.map(message => ({
+        ...message
+    }));
 
-  const firstUserMessage = conversation.find(
-    message => message.role === "user"
-  );
+    const firstUserMessage = conversation.find(
+        message => message.role === "user"
+    );
 
-  if (firstUserMessage && chat.title === "New chat") {
-    chat.title = firstUserMessage.content
-      .replace(/\s+/g, " ")
-      .trim()
-      .slice(0, 36);
+    if (firstUserMessage && chat.title === "New chat") {
+        let title = firstUserMessage.content
+            .replace(/\s+/g, " ")
+            .trim();
 
-    if (firstUserMessage.content.length > 36) {
-      chat.title += "...";
+        if (title.length > MAX_TITLE_LENGTH) {
+            title = title.slice(0, MAX_TITLE_LENGTH).trim() + "...";
+        }
+
+        chat.title = title || "New chat";
     }
-  }
 
-  chat.updatedAt = Date.now();
-  saveChats();
+    chat.updatedAt = Date.now();
+
+    saveChats();
 }
 
 // --------------------------------
@@ -129,379 +219,618 @@ function updateCurrentChat() {
 // --------------------------------
 
 function renderHistory() {
-  chatHistory.innerHTML = "";
+    if (!chatHistory) return;
 
-  if (chats.length === 0) {
-    const empty = document.createElement("div");
-    empty.className = "history-empty";
-    empty.textContent = "Your conversations will appear here.";
-    chatHistory.appendChild(empty);
-    return;
-  }
+    chatHistory.innerHTML = "";
 
-  const sortedChats = [...chats].sort(
-    (a, b) => b.updatedAt - a.updatedAt
-  );
+    if (chats.length === 0) {
+        const empty = document.createElement("div");
 
-  sortedChats.forEach(chat => {
-    const item = document.createElement("div");
-    item.className = "history-item";
+        empty.className = "history-empty";
+        empty.textContent = "Your conversations will appear here.";
 
-    if (chat.id === currentChatId) {
-      item.classList.add("active");
+        chatHistory.appendChild(empty);
+        return;
     }
 
-    const openButton = document.createElement("button");
-    openButton.className = "history-open";
-    openButton.textContent = chat.title;
-    openButton.title = chat.title;
-    openButton.dataset.action = "open";
-    openButton.dataset.id = chat.id;
+    const sortedChats = [...chats].sort(
+        (a, b) => b.updatedAt - a.updatedAt
+    );
 
-    const actions = document.createElement("div");
-    actions.className = "history-actions";
+    sortedChats.forEach(chat => {
+        const item = document.createElement("div");
 
-    const renameButton = document.createElement("button");
-    renameButton.className = "history-action";
-    renameButton.textContent = "✎";
-    renameButton.title = "Rename chat";
-    renameButton.dataset.action = "rename";
-    renameButton.dataset.id = chat.id;
+        item.className = "history-item";
 
-    const deleteButton = document.createElement("button");
-    deleteButton.className = "history-action delete";
-    deleteButton.textContent = "×";
-    deleteButton.title = "Delete chat";
-    deleteButton.dataset.action = "delete";
-    deleteButton.dataset.id = chat.id;
+        if (chat.id === currentChatId) {
+            item.classList.add("active");
+        }
 
-    actions.append(renameButton, deleteButton);
-    item.append(openButton, actions);
-    chatHistory.appendChild(item);
-  });
+        const openButton = document.createElement("button");
+
+        openButton.type = "button";
+        openButton.className = "history-open";
+        openButton.textContent = chat.title || "New chat";
+        openButton.title = chat.title || "New chat";
+        openButton.dataset.action = "open";
+        openButton.dataset.id = chat.id;
+
+        const actions = document.createElement("div");
+
+        actions.className = "history-actions";
+
+        const renameButton = document.createElement("button");
+
+        renameButton.type = "button";
+        renameButton.className = "history-action";
+        renameButton.textContent = "✎";
+        renameButton.title = "Rename chat";
+        renameButton.setAttribute("aria-label", "Rename chat");
+        renameButton.dataset.action = "rename";
+        renameButton.dataset.id = chat.id;
+
+        const deleteButton = document.createElement("button");
+
+        deleteButton.type = "button";
+        deleteButton.className = "history-action delete";
+        deleteButton.textContent = "×";
+        deleteButton.title = "Delete chat";
+        deleteButton.setAttribute("aria-label", "Delete chat");
+        deleteButton.dataset.action = "delete";
+        deleteButton.dataset.id = chat.id;
+
+        actions.append(renameButton, deleteButton);
+        item.append(openButton, actions);
+
+        chatHistory.appendChild(item);
+    });
 }
 
 function openChat(id) {
-  if (busy) return;
+    if (busy) return;
 
-  const chat = chats.find(item => item.id === id);
-  if (!chat) return;
+    const chat = chats.find(item => item.id === id);
 
-  currentChatId = chat.id;
+    if (!chat) return;
 
-  conversation = chat.messages.map(message => ({
-    role: message.role,
-    content: message.content
-  }));
+    currentChatId = chat.id;
 
-  renderMessages();
-  saveChats();
-  closeMenu();
-  input.focus();
+    conversation = chat.messages
+        .map(cleanStoredMessage)
+        .filter(Boolean);
+
+    renderMessages();
+    saveChats();
+    closeMenu();
+
+    if (input) input.focus();
 }
 
 function renameChat(id) {
-  const chat = chats.find(item => item.id === id);
-  if (!chat) return;
+    const chat = chats.find(item => item.id === id);
 
-  const newTitle = prompt("Enter a new chat name:", chat.title);
+    if (!chat) return;
 
-  if (newTitle === null) return;
+    const newTitle = prompt(
+        "Enter a new chat name:",
+        chat.title
+    );
 
-  const trimmed = newTitle.trim();
+    if (newTitle === null) return;
 
-  if (!trimmed) {
-    alert("The chat name cannot be empty.");
-    return;
-  }
+    const trimmed = newTitle.trim();
 
-  chat.title = trimmed.slice(0, 60);
-  chat.updatedAt = Date.now();
+    if (!trimmed) {
+        alert("The chat name cannot be empty.");
+        return;
+    }
 
-  saveChats();
+    chat.title = trimmed.slice(0, 60);
+    chat.updatedAt = Date.now();
+
+    saveChats();
 }
 
 function deleteChat(id) {
-  const chat = chats.find(item => item.id === id);
-  if (!chat) return;
+    const chat = chats.find(item => item.id === id);
 
-  const confirmed = confirm(`Delete "${chat.title}"?`);
+    if (!chat) return;
 
-  if (!confirmed) return;
+    const confirmed = confirm(`Delete "${chat.title}"?`);
 
-  chats = chats.filter(item => item.id !== id);
+    if (!confirmed) return;
 
-  if (currentChatId === id) {
-    currentChatId = null;
-    conversation = [];
+    chats = chats.filter(item => item.id !== id);
 
-    if (chats.length > 0) {
-      const nextChat = [...chats].sort(
-        (a, b) => b.updatedAt - a.updatedAt
-      )[0];
+    if (currentChatId === id) {
+        currentChatId = null;
+        conversation = [];
 
-      currentChatId = nextChat.id;
-      conversation = nextChat.messages.map(message => ({
-        role: message.role,
-        content: message.content
-      }));
+        if (chats.length > 0) {
+            const nextChat = [...chats].sort(
+                (a, b) => b.updatedAt - a.updatedAt
+            )[0];
+
+            currentChatId = nextChat.id;
+
+            conversation = nextChat.messages
+                .map(cleanStoredMessage)
+                .filter(Boolean);
+        }
+
+        renderMessages();
     }
 
-    renderMessages();
-  }
-
-  saveChats();
+    saveChats();
 }
 
-chatHistory.addEventListener("click", event => {
-  const button = event.target.closest("button[data-action]");
-  if (!button) return;
+if (chatHistory) {
+    chatHistory.addEventListener("click", event => {
+        const button = event.target.closest(
+            "button[data-action]"
+        );
 
-  const id = button.dataset.id;
-  const action = button.dataset.action;
+        if (!button) return;
 
-  if (action === "open") {
-    openChat(id);
-  } else if (action === "rename") {
-    renameChat(id);
-  } else if (action === "delete") {
-    deleteChat(id);
-  }
-});
+        const id = button.dataset.id;
+        const action = button.dataset.action;
+
+        if (action === "open") {
+            openChat(id);
+        } else if (action === "rename") {
+            renameChat(id);
+        } else if (action === "delete") {
+            deleteChat(id);
+        }
+    });
+}
 
 // --------------------------------
-// MESSAGES
+// MESSAGE DISPLAY
 // --------------------------------
 
 function scrollToBottom() {
-  chatArea.scrollTop = chatArea.scrollHeight;
+    if (!chatArea) return;
+
+    chatArea.scrollTop = chatArea.scrollHeight;
 }
 
-function addMessage(role, content) {
-  const row = document.createElement("div");
-  row.className = `message ${role}`;
+function createMessageRow(role) {
+    const row = document.createElement("div");
 
-  const text = document.createElement("div");
-  text.className = "message-content";
-  text.textContent = content;
+    row.className = `message ${role}`;
 
-  if (role === "assistant") {
-    const avatar = document.createElement("div");
-    avatar.className = "message-avatar";
-    avatar.textContent = "N";
-    row.append(avatar, text);
-  } else {
-    row.append(text);
-  }
+    if (role === "assistant") {
+        const avatar = document.createElement("div");
 
-  messagesContainer.appendChild(row);
-  scrollToBottom();
+        avatar.className = "message-avatar";
+        avatar.textContent = "N";
 
-  return row;
+        row.appendChild(avatar);
+    }
+
+    return row;
+}
+
+function addSources(container, sources) {
+    if (!Array.isArray(sources) || sources.length === 0) {
+        return;
+    }
+
+    const validSources = sources.filter(source => {
+        if (!source || typeof source.url !== "string") {
+            return false;
+        }
+
+        try {
+            const url = new URL(source.url);
+
+            return ["http:", "https:"].includes(url.protocol);
+        } catch {
+            return false;
+        }
+    });
+
+    if (validSources.length === 0) return;
+
+    const wrapper = document.createElement("div");
+
+    wrapper.className = "message-sources";
+
+    const heading = document.createElement("div");
+
+    heading.className = "sources-heading";
+    heading.textContent = "Sources";
+
+    wrapper.appendChild(heading);
+
+    validSources.forEach(source => {
+        const link = document.createElement("a");
+
+        link.className = "source-link";
+        link.href = source.url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = source.title || source.url;
+
+        wrapper.appendChild(link);
+    });
+
+    container.appendChild(wrapper);
+}
+
+function addMessage(role, content, sources = []) {
+    const row = createMessageRow(role);
+
+    const text = document.createElement("div");
+
+    text.className = "message-content";
+    text.textContent = content;
+
+    row.appendChild(text);
+
+    if (role === "assistant") {
+        addSources(row, sources);
+    }
+
+    messagesContainer.appendChild(row);
+
+    scrollToBottom();
+
+    return row;
 }
 
 function renderMessages() {
-  messagesContainer.innerHTML = "";
+    if (!messagesContainer || !welcome) return;
 
-  if (conversation.length === 0) {
-    welcome.style.display = "block";
-    return;
-  }
+    messagesContainer.innerHTML = "";
 
-  welcome.style.display = "none";
+    if (conversation.length === 0) {
+        welcome.style.display = "block";
+        return;
+    }
 
-  conversation.forEach(message => {
-    addMessage(message.role, message.content);
-  });
+    welcome.style.display = "none";
 
-  scrollToBottom();
+    conversation.forEach(message => {
+        addMessage(
+            message.role,
+            message.content,
+            message.sources || []
+        );
+    });
+
+    scrollToBottom();
 }
 
-function setBusy(value) {
-  busy = value;
-  sendButton.disabled = value;
-  sendButton.textContent = value ? "…" : "↑";
+// --------------------------------
+// STATUS ANIMATION
+// --------------------------------
+
+function getStatusMessages(message) {
+    const text = message.toLowerCase();
+
+    const weatherIntent =
+        /\b(weather|forecast|temperature|snowfall|snow|rain|precipitation|wind chill|wind speed)\b/i.test(text);
+
+    const researchIntent =
+        /\b(search|research|look up|find sources|latest|current news|today's news|recent news|what happened today|browse|websites|sources)\b/i.test(text);
+
+    if (weatherIntent) {
+        return [
+            "Checking the forecast...",
+            "Looking at weather data...",
+            "Analyzing conditions...",
+            "Checking upcoming weather...",
+            "Putting the forecast together..."
+        ];
+    }
+
+    if (researchIntent) {
+        return [
+            "Searching sites...",
+            "Looking for useful sources...",
+            "Researching...",
+            "Checking information...",
+            "Comparing sources...",
+            "Putting research together..."
+        ];
+    }
+
+    return [
+        "Thinking...",
+        "Working on it...",
+        "Putting things together...",
+        "Preparing an answer...",
+        "Almost there..."
+    ];
 }
 
-function sleep(ms) {
-  return new Promise(resolve => setTimeout(resolve, ms));
+function startStatusAnimation(message) {
+    const status = document.createElement("div");
+
+    status.className = "typing";
+    status.textContent = "NEXA is thinking...";
+
+    messagesContainer.appendChild(status);
+
+    const messages = getStatusMessages(message);
+
+    let index = 0;
+
+    status.textContent = messages[index];
+
+    const timer = setInterval(() => {
+        index = (index + 1) % messages.length;
+
+        status.textContent = messages[index];
+
+        scrollToBottom();
+    }, 1250);
+
+    scrollToBottom();
+
+    return {
+        element: status,
+
+        stop() {
+            clearInterval(timer);
+            status.remove();
+        }
+    };
 }
 
 // --------------------------------
 // FAST TYPING ANIMATION
 // --------------------------------
 
-async function typeMessage(content) {
-  const row = document.createElement("div");
-  row.className = "message assistant";
+function sleep(ms) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+}
 
-  const avatar = document.createElement("div");
-  avatar.className = "message-avatar";
-  avatar.textContent = "N";
+async function typeMessage(content, sources = []) {
+    const row = createMessageRow("assistant");
 
-  const text = document.createElement("div");
-  text.className = "message-content";
+    const text = document.createElement("div");
 
-  const output = document.createElement("span");
-  const cursor = document.createElement("span");
+    text.className = "message-content";
 
-  cursor.className = "typing-cursor";
-  cursor.textContent = "▋";
+    const output = document.createElement("span");
+    const cursor = document.createElement("span");
 
-  text.append(output, cursor);
-  row.append(avatar, text);
-  messagesContainer.appendChild(row);
+    cursor.className = "typing-cursor";
+    cursor.textContent = "▋";
 
-  let displayed = "";
+    text.append(output, cursor);
+    row.appendChild(text);
 
-  for (let i = 0; i < content.length; i += CHARACTERS_PER_STEP) {
-    const chunk = content.slice(i, i + CHARACTERS_PER_STEP);
+    messagesContainer.appendChild(row);
 
-    displayed += chunk;
-    output.textContent = displayed;
+    for (
+        let i = 0;
+        i < content.length;
+        i += CHARACTERS_PER_STEP
+    ) {
+        const chunk = content.slice(
+            i,
+            i + CHARACTERS_PER_STEP
+        );
+
+        output.textContent += chunk;
+
+        scrollToBottom();
+
+        let delay = TYPING_SPEED;
+
+        if (/[.!?]/.test(chunk)) {
+            delay = 35;
+        } else if (/[,;:]/.test(chunk)) {
+            delay = 20;
+        } else if (chunk.includes("\n")) {
+            delay = 15;
+        }
+
+        await sleep(delay);
+    }
+
+    cursor.remove();
+
+    addSources(row, sources);
 
     scrollToBottom();
 
-    let delay = TYPING_SPEED;
-
-    if (/[.!?]/.test(chunk)) {
-      delay = 100;
-    } else if (/[,;:]/.test(chunk)) {
-      delay = 65;
-    } else if (chunk.includes("\n")) {
-      delay = 75;
-    }
-
-    await sleep(delay);
-  }
-
-  cursor.remove();
-  scrollToBottom();
-
-  return row;
+    return row;
 }
 
 // --------------------------------
-// SEND MESSAGE
+// API CONNECTION
 // --------------------------------
 
+function getApiUrl() {
+    if (
+        typeof NEXA_API_URL !== "string" ||
+        !NEXA_API_URL.startsWith("https://")
+    ) {
+        return null;
+    }
+
+    return NEXA_API_URL;
+}
+
 async function sendMessage(message) {
-  if (busy || !message.trim()) return;
+    if (busy || !message.trim()) return;
 
-  if (
-    typeof NEXA_API_URL !== "string" ||
-    !NEXA_API_URL.startsWith("https://")
-  ) {
-    addMessage("assistant", "NEXA's backend URL is not configured.");
-    return;
-  }
+    const apiUrl = getApiUrl();
 
-  if (!currentChatId) {
-    createChat();
-  }
+    if (!apiUrl) {
+        addMessage(
+            "assistant",
+            "NEXA's backend URL is not configured. Please check config.js."
+        );
 
-  welcome.style.display = "none";
-  addMessage("user", message);
-
-  conversation.push({
-    role: "user",
-    content: message
-  });
-
-  updateCurrentChat();
-
-  input.value = "";
-  input.style.height = "auto";
-
-  setBusy(true);
-
-  const typing = document.createElement("div");
-  typing.className = "typing";
-  typing.textContent = "NEXA is thinking...";
-  messagesContainer.appendChild(typing);
-
-  scrollToBottom();
-
-  try {
-    const response = await fetch(NEXA_API_URL, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json"
-      },
-      body: JSON.stringify({
-        messages: conversation
-      })
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      throw new Error(
-        data.details || data.error || `Server error: ${response.status}`
-      );
+        return;
     }
 
-    if (typeof data.reply !== "string" || !data.reply.trim()) {
-      throw new Error("The AI returned an empty response.");
+    if (!currentChatId) {
+        createChat();
     }
+
+    welcome.style.display = "none";
+
+    addMessage("user", message);
 
     conversation.push({
-      role: "assistant",
-      content: data.reply
+        role: "user",
+        content: message
     });
 
     updateCurrentChat();
 
-    typing.remove();
+    input.value = "";
+    input.style.height = "auto";
 
-    await typeMessage(data.reply);
+    setBusy(true);
 
-  } catch (error) {
-    typing.remove();
+    const statusAnimation = startStatusAnimation(message);
 
-    addMessage(
-      "assistant",
-      "I couldn't connect to my AI service. Please try again.\n\n" +
-      error.message
-    );
+    try {
+        const response = await fetch(apiUrl, {
+            method: "POST",
 
-  } finally {
-    setBusy(false);
-    input.focus();
-  }
+            headers: {
+                "Content-Type": "application/json"
+            },
+
+            body: JSON.stringify({
+                messages: conversation.map(item => ({
+                    role: item.role,
+                    content: item.content
+                }))
+            })
+        });
+
+        let data;
+
+        try {
+            data = await response.json();
+        } catch {
+            throw new Error(
+                "The server returned an invalid response."
+            );
+        }
+
+        if (!response.ok) {
+            throw new Error(
+                data.details ||
+                data.error ||
+                `Server error: ${response.status}`
+            );
+        }
+
+        if (
+            typeof data.reply !== "string" ||
+            !data.reply.trim()
+        ) {
+            throw new Error(
+                "The AI returned an empty response."
+            );
+        }
+
+        const sources = Array.isArray(data.sources)
+            ? data.sources
+            : [];
+
+        conversation.push({
+            role: "assistant",
+            content: data.reply,
+            sources
+        });
+
+        updateCurrentChat();
+
+        statusAnimation.stop();
+
+        await typeMessage(data.reply, sources);
+
+    } catch (error) {
+        console.error("NEXA request error:", error);
+
+        statusAnimation.stop();
+
+        addMessage(
+            "assistant",
+            "I couldn't complete that request.\n\n" +
+            (error.message || "Please try again.")
+        );
+
+    } finally {
+        setBusy(false);
+
+        if (input) input.focus();
+    }
+}
+
+// --------------------------------
+// BUSY STATE
+// --------------------------------
+
+function setBusy(value) {
+    busy = value;
+
+    if (!sendButton) return;
+
+    sendButton.disabled = value;
+    sendButton.textContent = value ? "…" : "↑";
 }
 
 // --------------------------------
 // INPUT
 // --------------------------------
 
-form.addEventListener("submit", event => {
-  event.preventDefault();
+if (form) {
+    form.addEventListener("submit", event => {
+        event.preventDefault();
 
-  const message = input.value.trim();
+        const message = input.value.trim();
 
-  if (message) {
-    sendMessage(message);
-  }
-});
+        if (message) {
+            sendMessage(message);
+        }
+    });
+}
 
-input.addEventListener("input", () => {
-  input.style.height = "auto";
-  input.style.height =
-    Math.min(input.scrollHeight, 150) + "px";
-});
+if (input) {
+    input.addEventListener("input", () => {
+        input.style.height = "auto";
 
-input.addEventListener("keydown", event => {
-  if (event.key === "Enter" && !event.shiftKey) {
-    event.preventDefault();
-    form.requestSubmit();
-  }
-});
+        input.style.height =
+            Math.min(input.scrollHeight, 150) + "px";
+    });
+
+    input.addEventListener("keydown", event => {
+        if (
+            event.key === "Enter" &&
+            !event.shiftKey
+        ) {
+            event.preventDefault();
+
+            form.requestSubmit();
+        }
+    });
+}
+
+// --------------------------------
+// SUGGESTIONS
+// --------------------------------
 
 document.querySelectorAll(".suggestion").forEach(button => {
-  button.addEventListener("click", () => {
-    sendMessage(button.dataset.prompt);
-  });
+    button.addEventListener("click", () => {
+        const prompt = button.dataset.prompt;
+
+        if (prompt) {
+            sendMessage(prompt);
+        }
+    });
 });
 
 // --------------------------------
@@ -509,67 +838,89 @@ document.querySelectorAll(".suggestion").forEach(button => {
 // --------------------------------
 
 function closeMenu() {
-  sidebar.classList.remove("open");
-  overlay.classList.remove("show");
+    if (sidebar) sidebar.classList.remove("open");
+    if (overlay) overlay.classList.remove("show");
 }
 
-menuButton.addEventListener("click", () => {
-  sidebar.classList.add("open");
-  overlay.classList.add("show");
-});
+if (menuButton) {
+    menuButton.addEventListener("click", () => {
+        sidebar.classList.add("open");
+        overlay.classList.add("show");
+    });
+}
 
-closeSidebar.addEventListener("click", closeMenu);
-overlay.addEventListener("click", closeMenu);
+if (closeSidebar) {
+    closeSidebar.addEventListener("click", closeMenu);
+}
 
-newChatButton.addEventListener("click", () => {
-  if (busy) return;
+if (overlay) {
+    overlay.addEventListener("click", closeMenu);
+}
 
-  currentChatId = null;
-  conversation = [];
+// --------------------------------
+// NEW CHAT
+// --------------------------------
 
-  renderMessages();
-  saveChats();
+if (newChatButton) {
+    newChatButton.addEventListener("click", () => {
+        if (busy) return;
 
-  input.value = "";
-  input.style.height = "auto";
-  input.focus();
+        currentChatId = null;
+        conversation = [];
 
-  closeMenu();
-});
+        renderMessages();
+        saveChats();
+
+        input.value = "";
+        input.style.height = "auto";
+        input.focus();
+
+        closeMenu();
+    });
+}
 
 // --------------------------------
 // STARTUP
 // --------------------------------
 
 function initialize() {
-  loadChats();
-  renderHistory();
+    loadChats();
 
-  let savedCurrentId = null;
-
-  try {
-    savedCurrentId = localStorage.getItem(CURRENT_CHAT_KEY);
-  } catch (error) {
-    console.error("Could not read current chat:", error);
-  }
-
-  const savedChat = chats.find(chat => chat.id === savedCurrentId);
-
-  if (savedChat) {
-    currentChatId = savedChat.id;
-
-    conversation = savedChat.messages.map(message => ({
-      role: message.role,
-      content: message.content
-    }));
-
-    renderMessages();
     renderHistory();
-  } else {
-    currentChatId = null;
-    conversation = [];
-    renderMessages();
-  }
+
+    let savedCurrentId = null;
+
+    try {
+        savedCurrentId = localStorage.getItem(
+            CURRENT_CHAT_KEY
+        );
+    } catch (error) {
+        console.error(
+            "Could not read current chat:",
+            error
+        );
+    }
+
+    const savedChat = chats.find(
+        chat => chat.id === savedCurrentId
+    );
+
+    if (savedChat) {
+        currentChatId = savedChat.id;
+
+        conversation = savedChat.messages
+            .map(cleanStoredMessage)
+            .filter(Boolean);
+
+        renderMessages();
+        renderHistory();
+
+    } else {
+        currentChatId = null;
+        conversation = [];
+
+        renderMessages();
+    }
 }
 
 initialize();
