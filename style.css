@@ -81,7 +81,8 @@ button {
   padding: 12px;
   border-radius: 9px;
   text-align: left;
-  margin-bottom: 32px;
+  margin-bottom: 24px;
+  transition: background .2s;
 }
 
 .new-chat:hover, .suggestion:hover {
@@ -92,11 +93,112 @@ button {
   margin-right: 8px;
 }
 
+.history-heading {
+  margin: 0 10px 12px;
+}
+
 .sidebar-label {
   font-size: 11px;
   color: var(--muted);
   letter-spacing: 1.4px;
-  margin: 0 10px 15px;
+}
+
+.chat-history {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1;
+  padding-right: 2px;
+}
+
+.chat-history::-webkit-scrollbar {
+  width: 5px;
+}
+
+.chat-history::-webkit-scrollbar-thumb {
+  background: #444;
+  border-radius: 5px;
+}
+
+.history-empty {
+  color: #777;
+  font-size: 12px;
+  padding: 10px;
+  line-height: 1.5;
+}
+
+.history-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px;
+  border-radius: 8px;
+  min-width: 0;
+  transition: background .15s;
+}
+
+.history-item:hover {
+  background: #292929;
+}
+
+.history-item.active {
+  background: #303030;
+}
+
+.history-open {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: #d5d5d5;
+  text-align: left;
+  padding: 9px 7px;
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-item.active .history-open {
+  color: white;
+}
+
+.history-actions {
+  display: flex;
+  gap: 1px;
+  opacity: 0;
+  transition: opacity .15s;
+}
+
+.history-item:hover .history-actions,
+.history-item:focus-within .history-actions {
+  opacity: 1;
+}
+
+.history-action {
+  background: transparent;
+  color: #999;
+  border: 0;
+  border-radius: 5px;
+  width: 27px;
+  height: 29px;
+  font-size: 14px;
+  padding: 0;
+}
+
+.history-action:hover {
+  background: #444;
+  color: white;
+}
+
+.history-action.delete:hover {
+  color: #ff7777;
+}
+
+.assistant-label {
+  margin: 18px 10px 10px;
 }
 
 .assistant-info {
@@ -316,8 +418,22 @@ button {
   margin-left: 43px;
 }
 
+.typing-cursor {
+  display: inline-block;
+  margin-left: 3px;
+  animation: nexaBlink .8s infinite;
+}
+
+@keyframes nexaBlink {
+  50% {
+    opacity: 0;
+  }
+}
+
 @keyframes pulse {
-  50% { opacity: .4; }
+  50% {
+    opacity: .4;
+  }
 }
 
 .composer-area {
@@ -430,5 +546,9 @@ button {
     inset: 0;
     background: rgba(0,0,0,.55);
     z-index: 5;
+  }
+
+  .history-actions {
+    opacity: 1;
   }
 }
